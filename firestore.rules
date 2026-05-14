@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isAdmin() { 
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); 
+    }
+    
+    // --- Validation Helpers ---
+    
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'displayName', 'createdAt']) && 
+             data.keys().size() == 5 &&
+             data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 100 &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             data.role in ['lawyer', 'client'] &&
+             data.createdAt == request.time;
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll(['caseId', 'title', 'caseNumber', 'lawyerId', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().size() <= 15 &&
+             data.caseId is string && data.caseId.size() <= 128 &&
+             data.title is string && data.title.size() <= 256 &&
+             data.caseNumber is string && data.caseNumber.size() <= 128 &&
+             data.lawyerId == request.auth.uid &&
+             data.status in ['active', 'closed', 'pending', 'adjourned', 'scheduled'] &&
+             data.createdAt == request.time &&
+             (data.get('description', '') is string && data.get('description', '').size() <= 2000) &&
+             (data.get('courtName', '') is string && data.get('courtName', '').size() <= 256) &&
+             (data.get('judgeName', '') is string && data.get('judgeName', '').size() <= 256) &&
+             (data.get('advocateName', '') is string && data.get('advocateName', '').size() <= 256) &&
+             (data.get('clientName', '') is string && data.get('clientName', '').size() <= 256) &&
+             (data.get('notes', '') is string && data.get('notes', '').size() <= 5000);
+    }
+
+    function isValidHearing(data) {
+      return data.keys().hasAll(['hearingId', 'caseId', 'date', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().size() <= 12 &&
+             data.hearingId is string && data.hearingId.size() <= 128 &&
+             data.caseId is string && data.caseId.size() <= 128 &&
+             data.date is timestamp &&
+             data.status in ['scheduled', 'adjourned', 'completed', 'pending'] &&
+             data.createdAt == request.time &&
+             (data.get('description', '') is string && data.get('description', '').size() <= 1000) &&
+             (data.get('courtRoom', '') is string && data.get('courtRoom', '').size() <= 256) &&
+             (data.get('judgeName', '') is string && data.get('judgeName', '').size() <= 256);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['notificationId', 'userId', 'title', 'message', 'read', 'timestamp', 'caseId', 'type']) &&
+             data.keys().size() == 8 &&
+             data.notificationId is string && data.notificationId.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.read is bool &&
+             data.timestamp is timestamp &&
+             data.timestamp == request.time;
+    }
+
+    // --- Collections ---
+
+    // Users
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidUser(incoming());
+      allow update: if isSignedIn() && request.auth.uid == userId && 
+                       isValidUser(incoming()) && 
+                       incoming().uid == existing().uid &&
+                       incoming().role == existing().role;
+      allow delete: if isAdmin();
+    }
+
+    // Cases
+    match /cases/{caseId} {
+      allow get: if isSignedIn() && (
+        resource.data.lawyerId == request.auth.uid || 
+        resource.data.clientId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.lawyerId == request.auth.uid || 
+        resource.data.clientId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidCase(incoming());
+      allow update: if isSignedIn() && (
+        (existing().lawyerId == request.auth.uid && isValidCase(incoming()) && incoming().lawyerId == existing().lawyerId) ||
+        (existing().clientId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
+        isAdmin()
+      );
+      allow delete: if isSignedIn() && (existing().lawyerId == request.auth.uid || isAdmin());
+      
+      // Hearings
+      match /hearings/{hearingId} {
+        allow read: if isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid ||
+          get(/databases/$(database)/documents/cases/$(caseId)).data.clientId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid ||
+          isAdmin()
+        ) && isValidHearing(incoming());
+        allow update: if isSignedIn() && (
+          (get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid && 
+           isValidHearing(incoming()) && incoming().caseId == existing().caseId) ||
+          isAdmin()
+        );
+        allow delete: if isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid ||
+          isAdmin()
+        );
+      }
+    }
+
+    // Notifications
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidNotification(incoming()); // Any signed in user can notify others? Usually restricted.
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && 
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+  }
+}

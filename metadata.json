@@ -1,0 +1,6 @@
+{
+  "name": "eCourt Notify",
+  "description": "A smart court hearing alert system for lawyers and clients to track cases, view hearing schedules, and get timely notifications about upcoming court dates.",
+  "requestFramePermissions": ["notifications"],
+  "majorCapabilities": []
+}

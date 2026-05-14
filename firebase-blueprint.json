@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "App user profile information",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["lawyer", "client"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Case": {
+      "title": "Case",
+      "description": "Court case details",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string" },
+        "title": { "type": "string" },
+        "caseNumber": { "type": "string" },
+        "description": { "type": "string" },
+        "courtName": { "type": "string" },
+        "judgeName": { "type": "string" },
+        "advocateName": { "type": "string" },
+        "clientName": { "type": "string" },
+        "lawyerId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "closed", "pending", "adjourned", "scheduled"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "title", "caseNumber", "lawyerId", "status", "createdAt", "updatedAt"]
+    },
+    "Hearing": {
+      "title": "Hearing",
+      "description": "Scheduled court hearing details",
+      "type": "object",
+      "properties": {
+        "hearingId": { "type": "string" },
+        "caseId": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" },
+        "description": { "type": "string" },
+        "courtRoom": { "type": "string" },
+        "judgeName": { "type": "string" },
+        "status": { "type": "string", "enum": ["scheduled", "adjourned", "completed", "pending"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hearingId", "caseId", "date", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User alert for upcoming hearings or updates",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string" },
+        "userId": { "type": "string" },
+        "caseId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "read": { "type": "boolean" },
+        "type": { "type": "string", "enum": ["hearing_reminder", "case_update"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "userId", "title", "message", "read", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/cases/{caseId}": {
+      "schema": "Case",
+      "description": "Main case records"
+    },
+    "/cases/{caseId}/hearings/{hearingId}": {
+      "schema": "Hearing",
+      "description": "Hearings associated with a specific case"
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": "Notification",
+      "description": "User notifications"
+    }
+  }
+}

@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isAdmin() { 
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); 
+    }
+    
+    // --- Validation Helpers ---
+    
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) && 
+             data.keys().size() == 3 &&
+             data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 100 &&
+             data.role in ['lawyer', 'client'];
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll(['caseId', 'title', 'caseNumber', 'lawyerId', 'status']) &&
+             data.keys().size() == 5 &&
+             data.caseId is string && data.caseId.size() <= 100 &&
+             data.title is string && data.title.size() <= 200 &&
+             data.caseNumber is string && data.caseNumber.size() <= 100 &&
+             data.lawyerId == request.auth.uid &&
+             data.status in ['active', 'closed', 'pending'];
+    }
+
+    function isValidHearing(data) {
+      return data.keys().hasAll(['hearingId', 'caseId', 'date', 'status']) &&
+             data.keys().size() == 4 &&
+             data.hearingId is string && data.hearingId.size() <= 100 &&
+             data.caseId is string && data.caseId.size() <= 100 &&
+             data.date is timestamp &&
+             data.status in ['scheduled', 'adjourned', 'completed'];
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['notificationId', 'userId', 'title', 'message', 'read', 'timestamp']) &&
+             data.keys().size() == 6 &&
+             data.notificationId is string && data.notificationId.size() <= 100 &&
+             data.userId == request.auth.uid &&
+             data.read is bool &&
+             data.timestamp is timestamp;
+    }
+
+    // --- Collections ---
+
+    // Users
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidUser(incoming());
+      allow update: if isSignedIn() && request.auth.uid == userId && 
+                       isValidUser(incoming()) && 
+                       incoming().uid == existing().uid &&
+                       incoming().role == existing().role;
+      allow delete: if isAdmin();
+    }
+
+    // Cases
+    match /cases/{caseId} {
+      allow get: if isSignedIn() && (
+        resource.data.lawyerId == request.auth.uid || 
+        resource.data.clientId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.lawyerId == request.auth.uid || 
+        resource.data.clientId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidCase(incoming());
+      allow update: if isSignedIn() && (
+        (existing().lawyerId == request.auth.uid && isValidCase(incoming()) && incoming().lawyerId == existing().lawyerId) ||
+        (existing().clientId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
+        isAdmin()
+      );
+      allow delete: if isSignedIn() && (existing().lawyerId == request.auth.uid || isAdmin());
+      
+      // Hearings
+      match /hearings/{hearingId} {
+        allow read: if isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid ||
+          get(/databases/$(database)/documents/cases/$(caseId)).data.clientId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid ||
+          isAdmin()
+        ) && isValidHearing(incoming());
+        allow update: if isSignedIn() && (
+          (get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid && 
+           isValidHearing(incoming()) && incoming().caseId == existing().caseId) ||
+          isAdmin()
+        );
+        allow delete: if isSignedIn() && (
+          get(/databases/$(database)/documents/cases/$(caseId)).data.lawyerId == request.auth.uid ||
+          isAdmin()
+        );
+      }
+    }
+
+    // Notifications
+    match /users/{userId}/notifications/{notificationId} {
+      allow read, write: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      // Validation on write
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidNotification(incoming());
+      allow update: if isSignedIn() && request.auth.uid == userId && 
+                       isValidNotification(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+    }
+  }
+}
